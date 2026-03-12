@@ -1,0 +1,10 @@
+# Compiled binary
+code/ctx_switch
+
+# macOS
+.DS_Store
+
+# Editor
+*.swp
+*.swo
+.vscode/
