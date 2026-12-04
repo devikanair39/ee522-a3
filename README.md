@@ -9,16 +9,20 @@
 
 ## Overview
 
-This repository contains all deliverables for Assignment 3 (Creative Stage). The project is a qualitative study measuring **context switch latency** on a Raspberry Pi 4 Model B running standard Linux, comparing the default scheduler (`SCHED_OTHER`) against the real-time scheduler (`SCHED_FIFO`).
+This repository contains all deliverables for Assignment 3 (Creative Stage). The project measures **context switch latency** on a Raspberry Pi 4 Model B running standard Linux, comparing the default scheduler (`SCHED_OTHER`) against the real-time scheduler (`SCHED_FIFO`).
 
 ### Key Results
 
-| Scheduler | Best Case | Worst Case | Variance |
-|-----------|-----------|------------|----------|
-| SCHED_OTHER | 5.61 µs | 10.55 µs | 88% |
-| SCHED_FIFO  | 6.38 µs | 6.84 µs  | 7%  |
+Each value is the **average time per handoff over one run** (10,000 handoffs). Three runs per scheduler.
 
-**Key finding:** `SCHED_FIFO` does not improve average speed — it improves **determinism**. Worst-case latency drops 35% and run-to-run variance drops from 88% to 7%.
+| Scheduler | Run averages (µs) | Lowest run | Highest run | Spread (highest ÷ lowest − 1) |
+|-----------|-------------------|------------|-------------|-------------------------------|
+| SCHED_OTHER | 8.35, 10.55, 5.61 | 5.61 µs | 10.55 µs | 88% |
+| SCHED_FIFO  | 6.57, 6.38, 6.84  | 6.38 µs | 6.84 µs  | 7%  |
+
+**Key finding:** `SCHED_FIFO` does not make the average handoff faster — it makes it **consistent from run to run**. The highest run average drops from 10.55 µs to 6.84 µs (35% lower), and the spread between runs drops from 88% to 7%.
+
+These are per-run averages, so they show run-to-run consistency, not per-switch worst-case (tail) latency.
 
 ---
 
@@ -27,13 +31,13 @@ This repository contains all deliverables for Assignment 3 (Creative Stage). The
 ```
 ee522-a3/
 ├── code/
-│   ├── ctx_switch.c      # Benchmark source (~120 lines, C11/POSIX)
+│   ├── ctx_switch.c      # Benchmark source (C11/POSIX)
 │   └── Makefile          # Build targets for normal and RT modes
 ├── report/
 │   └── A3_Report.docx    # Full written report (11 sections)
 ├── presentation/
 │   └── A3_Final.pptx     # 11-slide presentation deck
-├── terminal_output.png   # Screenshot of all 6 benchmark runs on Pi
+├── terminal_output.png   # Summary image of all 6 benchmark runs on the Pi
 └── README.md
 ```
 
@@ -53,7 +57,7 @@ make
 
 Or manually:
 ```bash
-gcc -O2 -std=c11 -o ctx_switch ctx_switch.c -lpthread -lrt
+gcc -O2 -Wall -std=c11 -o ctx_switch ctx_switch.c -lpthread -lrt
 ```
 
 ### Run
@@ -68,28 +72,53 @@ gcc -O2 -std=c11 -o ctx_switch ctx_switch.c -lpthread -lrt
 sudo ./ctx_switch rt
 ```
 
-### Expected Output
+Each invocation does one run. Run it three times per scheduler to reproduce the table above.
+
+### Output format
 ```
 Context Switch Latency Benchmark
-Board      : Raspberry Pi 4 Model B
-Switches   : 10000
-Scheduler  : SCHED_OTHER (normal)
+Board    : Raspberry Pi 4 Model B
+Switches : 10000
+Scheduler: SCHED_OTHER (normal)
+----------------------------------
+Total time    : <ms> ms
+Avg per switch: <us> us  (<ns> ns)
 
-Run 1 → Avg per switch :  8.35 µs  | 8352 ns |
-Run 2 → Avg per switch : 10.55 µs  | 10548 ns |  ← worst case
-Run 3 → Avg per switch :  5.61 µs  | 5622 ns |
+Interpretation:
+  ...
 ```
+
+The six recorded runs on the Pi (avg per switch):
+
+| Run | Scheduler | µs | ns |
+|-----|-----------|----|----|
+| 1 | SCHED_OTHER | 8.35 | 8352 |
+| 2 | SCHED_OTHER | 10.55 | 10548 |
+| 3 | SCHED_OTHER | 5.61 | 5612 |
+| 4 | SCHED_FIFO | 6.57 | 6573 |
+| 5 | SCHED_FIFO | 6.38 | 6381 |
+| 6 | SCHED_FIFO | 6.84 | 6843 |
 
 ---
 
 ## Methodology
 
-- **Two POSIX threads** (`thread_ping` / `thread_pong`) exchange control via semaphores, forcing real kernel-mediated context switches
-- **Both threads pinned to CPU core 0** via `sched_setaffinity` — eliminates cross-core migration overhead
-- **10,000 switches per run** averaged for statistical stability
-- **3 runs per scheduler** to characterise run-to-run variance
+- **Two POSIX threads** (`thread_ping` / `thread_pong`) hand control back and forth with two semaphores (`sem_post` / `sem_wait`), 5,000 round trips = 10,000 handoffs per run
+- **Threads are not pinned to a core.** The scheduler can place them on the same core or on different cores, so a handoff can be a same-core context switch or a cross-core wakeup. The measured time is the full handoff cost (semaphore syscalls + scheduler + wakeup), an upper bound on the bare context switch
+- **Scheduler is set per thread** with `pthread_attr_setschedpolicy` and `PTHREAD_EXPLICIT_SCHED` (`SCHED_FIFO` priority 50 in `rt` mode; needs `sudo`)
+- **Average per handoff** = total time ÷ 10,000
+- **3 runs per scheduler** to see run-to-run variation
 - **Timer:** `clock_gettime(CLOCK_MONOTONIC)` — ARM generic timer at 54 MHz (~18 ns resolution)
 - Timer start/stop placed **inside threads** to exclude thread creation and join overhead
+
+---
+
+## Limitations and next steps
+
+- Threads aren't pinned, so same-core switches and cross-core wakeups are mixed together. Pinning both threads to one core (`sched_setaffinity` or `taskset -c 0`) would isolate the context switch itself
+- Only averages are recorded. Timing each handoff would give p50 / p99 / max, the real worst-case numbers for real-time work
+- No background load and no fixed CPU frequency. The Pi's default frequency governor can change clock speed between runs, which likely adds to the `SCHED_OTHER` spread
+- The timer stops after `thread_pong`'s last `sem_post`, so the final handoff back to `thread_ping` isn't counted (9,999 of 10,000, a 0.01% effect)
 
 ---
 
@@ -111,7 +140,7 @@ Run 3 → Avg per switch :  5.61 µs  | 5622 ns |
 | `code/Makefile` | Build system |
 | `report/A3_Report.docx` | Written report (~16 pages, 11 sections) |
 | `presentation/A3_Final.pptx` | Presentation slides (11 slides) |
-| `terminal_output.png` | Terminal screenshot of all 6 runs |
+| `terminal_output.png` | Summary image of all 6 runs |
 
 ---
 
