@@ -99,6 +99,8 @@ The six recorded runs on the Pi (avg per switch):
 | 5 | SCHED_FIFO | 6.38 | 6381 |
 | 6 | SCHED_FIFO | 6.84 | 6843 |
 
+An earlier first run, before the six above, averaged **1.33 µs** per handoff, 4–8× faster than every run after it. It isn't in the table. Since the threads aren't pinned, a likely explanation is that both threads shared one core on that run (real same-core switches), while later runs paid for cross-core wakeups. This hasn't been verified yet.
+
 ---
 
 ## Methodology
@@ -127,7 +129,7 @@ The six recorded runs on the Pi (avg per switch):
 | A2 Gap | A3 Fix |
 |--------|--------|
 | Section 6: four qualitative sentences, no data | Six benchmark trials with concrete µs bounds |
-| Q13 (context switch time) not attempted | Answered: 6–11 µs (SCHED_OTHER), 6.4–6.8 µs (SCHED_FIFO) |
+| Q13 (context switch time) not attempted | Answered: 5.61–10.55 µs (SCHED_OTHER), 6.38–6.84 µs (SCHED_FIFO), per-run averages |
 | Used `clock()` (ms resolution) | Used `clock_gettime(CLOCK_MONOTONIC)` (ns resolution) |
 
 ---
@@ -140,6 +142,8 @@ The six recorded runs on the Pi (avg per switch):
 | `code/Makefile` | Build system |
 | `report/A3_Report.docx` | Written report (~16 pages, 11 sections) |
 | `presentation/A3_Final.pptx` | Presentation slides (11 slides) |
+
+> **Note:** the report and slides were written before this README was corrected. They say both threads were pinned to core 0 and attribute the 1.33 µs run to a cold instruction cache. The code does not pin threads, and a cold cache would make a run slower, not faster. This README reflects what the code actually does.
 | `terminal_output.png` | Summary image of all 6 runs |
 
 ---
